@@ -15,22 +15,23 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import androidx.room.Room
 import coil.load
 import com.example.myfriend.databinding.FragmentEditFriendBinding
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 class EditFriendFragment : Fragment() {
     private var _binding: FragmentEditFriendBinding? = null
     private val binding get() = _binding!!
     private val args: EditFriendFragmentArgs by navArgs()
-    private lateinit var db: AppDatabase
+    private val viewModel: EditFriendViewModel by viewModels()
     private var photoUri: Uri? = null
 
     private val requestPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
@@ -52,6 +53,7 @@ class EditFriendFragment : Fragment() {
                 placeholder(R.drawable.placeholder)
                 error(R.drawable.placeholder)
             }
+            viewModel.updatePhotoUri(it.toString())
         }
     }
 
@@ -61,8 +63,11 @@ class EditFriendFragment : Fragment() {
                 placeholder(R.drawable.placeholder)
                 error(R.drawable.placeholder)
             }
+            viewModel.updatePhotoUri(photoUri.toString())
         }
     }
+
+
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -75,23 +80,36 @@ class EditFriendFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        db = Room.databaseBuilder(
-            requireContext(),
-            AppDatabase::class.java, "friends-db"
-        ).build()
 
-        CoroutineScope(Dispatchers.IO).launch {
-            val friend = db.friendDao().getAll().find { it.id == args.friendId }
-            withContext(Dispatchers.Main) {
-                friend?.let {
-                    binding.etName.setText(it.name)
-                    binding.etSchool.setText(it.school)
-                    binding.etBio.setText(it.bio)
-                    binding.ivPhoto.load(it.photoUri ?: R.drawable.placeholder) {
-                        placeholder(R.drawable.placeholder)
-                        error(R.drawable.placeholder)
+        viewModel.loadFriend(args.friendId)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.friend.collect { friend ->
+                    friend?.let {
+                        binding.etName.setText(it.name)
+                        binding.etSchool.setText(it.school)
+                        binding.etBio.setText(it.bio)
+                        val uri = it.photoUri?.let { uriStr ->
+                            try {
+                                Uri.parse(uriStr)
+                            } catch (e: Exception) {
+                                null
+                            }
+                        }
+                        binding.ivPhoto.load(uri) {
+                            placeholder(R.drawable.placeholder)
+                            error(R.drawable.placeholder)
+                        }
+                        photoUri = uri
                     }
-                    photoUri = it.photoUri?.let { uri -> Uri.parse(uri) }
+                }
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.navigationEvent.collect {
+                    findNavController().popBackStack()
                 }
             }
         }
@@ -117,15 +135,12 @@ class EditFriendFragment : Fragment() {
                         .setTitle("Konfirmasi")
                         .setMessage("Simpan perubahan?")
                         .setPositiveButton("Ya") { _, _ ->
-                            CoroutineScope(Dispatchers.IO).launch {
-                                val friend = db.friendDao().getAll().find { it.id == args.friendId }
-                                friend?.let {
-                                    db.friendDao().update(it.copy(name = name, school = school, bio = bio, photoUri = photoUri?.toString()))
-                                    withContext(Dispatchers.Main) {
-                                        findNavController().popBackStack()
-                                    }
-                                }
-                            }
+                            viewModel.saveFriend(
+                                args.friendId,
+                                name,
+                                school,
+                                bio
+                            )
                         }
                         .setNegativeButton("Tidak", null)
                         .show()
